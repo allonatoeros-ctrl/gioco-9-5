@@ -68,3 +68,5 @@ button:disabled { opacity: .55; cursor: default; }
   .azioni button { flex: 1 1 auto; padding: .8rem 1rem; }
   .registro { max-height: 40vh; }
 }
+
+.msg.sbirciata { font-weight: 700; }
