@@ -113,7 +113,7 @@ export function azioniPermesse(stato: Stato): AzionePermessa[] {
         // Qui siamo già fuori dalle pescate obbligatorie (coda vuota).
         if (
           haSpione(g) &&
-          t.sbirciata === null &&
+          !t.sbirciata &&
           (coperte > 0 || puoPescare) &&
           p5_spioneUsabile({ deveRivelare: t.deveRivelare, pescateObbligatorieInCorso: false })
         ) {

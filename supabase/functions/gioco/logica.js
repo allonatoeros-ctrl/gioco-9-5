@@ -15,7 +15,8 @@ var COMPOSIZIONE_MAZZO = [
   { nome: "Cambio Tetta", quantita: 8, crea: () => ({ tipo: "cambioTetta" }) },
   { nome: "Stop", quantita: 8, crea: () => ({ tipo: "stop" }) },
   { nome: "Giocoliere", quantita: 1, crea: () => ({ tipo: "giocoliere" }) },
-  { nome: "Tagliatette", quantita: 2, crea: () => ({ tipo: "tagliatette" }) }
+  { nome: "Tagliatette", quantita: 2, crea: () => ({ tipo: "tagliatette" }) },
+  { nome: "Spione", quantita: 1, crea: () => ({ tipo: "spione" }) }
 ];
 function creaMazzo() {
   const carte = [];
@@ -33,7 +34,8 @@ var NOMI_SPECIALI = {
   cambioTetta: "Cambio Tetta",
   stop: "Stop",
   giocoliere: "Giocoliere",
-  tagliatette: "Tagliatette"
+  tagliatette: "Tagliatette",
+  spione: "Spione"
 };
 function nomeCarta(carta) {
   if (carta.tipo === "numero") return String(carta.valore).replace(".", ",");
@@ -53,6 +55,12 @@ function p2_qualeCopertaSostituireDopoGiocoliere(coperte) {
 function p3_valoreDaTogliere(carta) {
   if (carta.carta.tipo !== "numero" || !carta.scoperta) return 0;
   return carta.carta.valore * carta.fattore;
+}
+function p4_spioneSempreInRiserva() {
+  return true;
+}
+function p5_spioneUsabile(situazione) {
+  return !situazione.deveRivelare && !situazione.pescateObbligatorieInCorso;
 }
 
 // src/engine/motore.ts
@@ -89,6 +97,9 @@ function rango(stato, giocatore) {
 function haTagliatette(g) {
   return g.riserva.some((c) => c.tipo === "tagliatette");
 }
+function haSpione(g) {
+  return g.riserva.some((c) => c.tipo === "spione");
+}
 function carteDisponibili(stato) {
   return stato.mazzo.length + stato.scarti.length;
 }
@@ -106,10 +117,14 @@ function azioniPermesse(stato) {
         azioni.push({ tipo: "pesca", giocatore: t.giocatore, obbligatoria: true });
       } else {
         if (coperte > 0) azioni.push({ tipo: "rivela", giocatore: t.giocatore });
-        if (coperte === 0 && !stopAttivo(stato, t.giocatore) && carteDisponibili(stato) > 0) {
+        const puoPescare = coperte === 0 && !stopAttivo(stato, t.giocatore) && carteDisponibili(stato) > 0;
+        if (puoPescare) {
           azioni.push({ tipo: "pesca", giocatore: t.giocatore, obbligatoria: false });
         }
         if (!t.deveRivelare) azioni.push({ tipo: "fermati", giocatore: t.giocatore });
+        if (haSpione(g) && !t.sbirciata && (coperte > 0 || puoPescare) && p5_spioneUsabile({ deveRivelare: t.deveRivelare, pescateObbligatorieInCorso: false })) {
+          azioni.push({ tipo: "usaSpione", giocatore: t.giocatore });
+        }
       }
       if (haTagliatette(g)) azioni.push({ tipo: "usaTagliatette", giocatore: t.giocatore });
       break;
@@ -190,6 +205,9 @@ function applicaAzione(stato, azione, caso) {
   const s = structuredClone(stato);
   const gi = azione.giocatore;
   const g = s.giocatori[gi];
+  if (s.turno && (azione.tipo === "rivela" || azione.tipo === "pesca" || azione.tipo === "fermati")) {
+    s.turno.sbirciata = null;
+  }
   switch (azione.tipo) {
     case "rivela": {
       const carta = g.inGioco.find((c) => !c.scoperta);
@@ -228,6 +246,25 @@ function applicaAzione(stato, azione, caso) {
         gi
       );
       dopoAzione(s, caso);
+      break;
+    }
+    case "usaSpione": {
+      const t = s.turno;
+      const coperta = g.inGioco.find((c) => !c.scoperta);
+      if (coperta) {
+        t.sbirciata = { carta: coperta.carta, da: "coperta" };
+      } else {
+        if (s.mazzo.length === 0) rimescolaScarti(s, caso);
+        t.sbirciata = { carta: s.mazzo[0], da: "mazzo" };
+      }
+      const i = g.riserva.findIndex((c) => c.tipo === "spione");
+      s.scarti.push(g.riserva.splice(i, 1)[0]);
+      registra(
+        s,
+        "spione",
+        `${g.nome} usa lo Spione e guarda di nascosto ${coperta ? "la sua prossima carta coperta" : "la prima carta del mazzo"}. Lo Spione va negli scarti.`,
+        gi
+      );
       break;
     }
     case "rinunciaTagliatette":
@@ -286,7 +323,7 @@ function iniziaMano(s, caso, partecipanti) {
 function iniziaTurno(s, caso, gi) {
   const g = s.giocatori[gi];
   s.fase = "turno";
-  s.turno = { giocatore: gi, coda: [], rivelazioniNelGruppo: 0, deveRivelare: true, dopoGiocoliere: false, contatore: 0 };
+  s.turno = { giocatore: gi, coda: [], rivelazioniNelGruppo: 0, deveRivelare: true, dopoGiocoliere: false, contatore: 0, sbirciata: null };
   g.esito = "inTurno";
   for (let k = 0; k < 2; k++) {
     const carta = pescaDalMazzo(s, caso);
@@ -367,6 +404,12 @@ function rivelaCarta(s, caso, cig, modo) {
       g.inGioco.splice(g.inGioco.indexOf(cig), 1);
       g.riserva.push(carta);
       registra(s, "riserva", `Il Tagliatette va nella riserva di ${g.nome}.`, gi);
+      break;
+    case "spione":
+      if (!p4_spioneSempreInRiserva()) break;
+      g.inGioco.splice(g.inGioco.indexOf(cig), 1);
+      g.riserva.push(carta);
+      registra(s, "riserva", `Lo Spione va nella riserva di ${g.nome}.`, gi);
       break;
     case "cambioTetta":
       applicaCambioTetta(s, caso, cig, primaDelGruppo);
@@ -702,6 +745,7 @@ function leggiAzione(richiesta, giocatore) {
     case "fermati":
     case "usaTagliatette":
     case "rinunciaTagliatette":
+    case "usaSpione":
       return { tipo: r.tipo, giocatore };
     case "scegliMoneta":
       if (r.scelta !== "testa" && r.scelta !== "croce") throw new ErroreAzione("Scegli testa o croce.");
@@ -717,7 +761,8 @@ function eseguiMossa(stato, giocatore, richiesta, caso = casoSicuro()) {
   if (stato.fase === "finita") throw new ErroreAzione("La partita \xE8 gi\xE0 finita.");
   const azione = leggiAzione(richiesta, giocatore);
   const nuovo = applicaAzione(stato, azione, caso);
-  return { stato: nuovo, vista: vistaPubblica(nuovo), finita: nuovo.fase === "finita", azione };
+  const sbirciata = azione.tipo === "usaSpione" ? nuovo.turno?.sbirciata ?? null : null;
+  return { stato: nuovo, vista: vistaPubblica(nuovo), finita: nuovo.fase === "finita", azione, sbirciata };
 }
 export {
   EVENTI_NELLA_VISTA,

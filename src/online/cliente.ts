@@ -13,6 +13,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import type { Azione } from '../engine';
 import type { VistaPartita } from '../server/vista';
+import type { Sbirciata } from '../server/servizio';
 import { CONFIGURAZIONE } from './configurazione';
 
 export interface Stanza {
@@ -186,7 +187,7 @@ export class ClienteOnline {
   }
 
   /** versione = quella che si sta guardando: se nel frattempo è cambiata, il server rifiuta (conflitto). */
-  inviaMossa(codice: string, versione: number, azione: RichiestaMossa): Promise<{ versione: number; vista: VistaPartita }> {
+  inviaMossa(codice: string, versione: number, azione: RichiestaMossa): Promise<{ versione: number; vista: VistaPartita; sbirciata?: Sbirciata | null }> {
     return this.chiamaServer({ comando: 'mossa', codice, versione, azione });
   }
 }

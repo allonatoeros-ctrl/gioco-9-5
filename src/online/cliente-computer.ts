@@ -29,6 +29,8 @@ export class ClienteComputer {
   private tavolo: Tavolo | null;
   private ascoltatori = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** La schermata dice qui se sta ancora mostrando un'animazione: il computer aspetta che finisca. */
+  occupato: () => boolean = () => false;
 
   constructor() {
     this.tavolo = ClienteComputer.leggi();
@@ -151,7 +153,7 @@ export class ClienteComputer {
       p.versione++;
       if (r.finita) t.stanza.stato = 'finita';
       this.salva();
-      return { versione: p.versione, vista: r.vista };
+      return { versione: p.versione, vista: r.vista, sbirciata: r.sbirciata };
     } catch (e) {
       throw new ErroreOnline((e as Error).message);
     }
@@ -174,7 +176,14 @@ export class ClienteComputer {
       this.timer = null;
       const ora = this.tavolo?.partita;
       if (!ora || ora.versione !== versione) return this.programmaComputer();
-      const mossa = decidiMossa(vistaPubblica(ora.stato), chi, CORAGGIO[(ora.posti[chi] - 1) % CORAGGIO.length]);
+      // C'è un'animazione a schermo (Cambio Tetta, Giocoliere…): si aspetta che finisca.
+      if (this.occupato()) {
+        this.timer = setTimeout(() => { this.timer = null; this.programmaComputer(); }, 400);
+        return;
+      }
+      // Il computer conosce solo la carta che ha visto lui con lo Spione (come un giocatore vero).
+      const sbirciata = ora.stato.turno?.giocatore === chi ? ora.stato.turno.sbirciata ?? null : null;
+      const mossa = decidiMossa(vistaPubblica(ora.stato), chi, CORAGGIO[(ora.posti[chi] - 1) % CORAGGIO.length], Math.random, sbirciata);
       if (!mossa) return;
       try {
         this.applica(chi, mossa);

@@ -104,3 +104,17 @@ describe('Parte 9 – Spione (sezione 5.7)', () => {
     controllaCarte(q.s);
   });
 });
+
+describe('Spione online: la carta vista arriva solo a chi la guarda', () => {
+  it('eseguiMossa restituisce la sbirciata a parte, e la vista pubblica non la contiene', async () => {
+    const { eseguiMossa } = await import('../src/server/servizio');
+    const { casoFinto } = await import('../src/engine/caso');
+    const p = new Partita({ cima: ['7', 'Mezzo', '4'] }).dammiSpione().rivela(2);
+    const r = eseguiMossa(p.s, 0, { tipo: 'usaSpione' }, casoFinto({}));
+    expect(r.sbirciata?.da).toBe('mazzo');
+    expect(r.sbirciata?.carta).toMatchObject({ tipo: 'numero', valore: 4 });
+    expect(JSON.stringify(r.vista)).not.toContain('sbirciata');
+    // Le altre mosse non restituiscono niente di segreto.
+    expect(eseguiMossa(r.stato, 0, { tipo: 'fermati' }, casoFinto({})).sbirciata).toBeNull();
+  });
+});

@@ -9,6 +9,9 @@ import { Azione, Caso, ErroreAzione, Stato, applicaAzione, creaPartita } from '.
 import { casoSicuro } from './caso-sicuro';
 import { VistaPartita, vistaPubblica } from './vista';
 
+/** La carta vista con lo Spione: la prossima coperta o la prima del mazzo. */
+export type Sbirciata = NonNullable<NonNullable<Stato['turno']>['sbirciata']>;
+
 /** Decisione O2: con 4 o più giocatori l'obiettivo si sceglie tra 3, 5 e 7. */
 export const OBIETTIVI_PERMESSI = [3, 5, 7] as const;
 
@@ -43,6 +46,7 @@ export function leggiAzione(richiesta: unknown, giocatore: number): Azione {
     case 'fermati':
     case 'usaTagliatette':
     case 'rinunciaTagliatette':
+    case 'usaSpione':
       return { tipo: r.tipo, giocatore };
     case 'scegliMoneta':
       if (r.scelta !== 'testa' && r.scelta !== 'croce') throw new ErroreAzione('Scegli testa o croce.');
@@ -56,9 +60,17 @@ export function leggiAzione(richiesta: unknown, giocatore: number): Azione {
 }
 
 /** Applica la mossa di un giocatore. Il motore rifiuta (ErroreAzione) ogni mossa non permessa. */
-export function eseguiMossa(stato: Stato, giocatore: number, richiesta: unknown, caso: Caso = casoSicuro()): Risultato & { azione: Azione } {
+export function eseguiMossa(
+  stato: Stato,
+  giocatore: number,
+  richiesta: unknown,
+  caso: Caso = casoSicuro(),
+): Risultato & { azione: Azione; sbirciata: Sbirciata | null } {
   if (stato.fase === 'finita') throw new ErroreAzione('La partita è già finita.');
   const azione = leggiAzione(richiesta, giocatore);
   const nuovo = applicaAzione(stato, azione, caso);
-  return { stato: nuovo, vista: vistaPubblica(nuovo), finita: nuovo.fase === 'finita', azione };
+  // Lo Spione: la carta vista va SOLO a chi ha fatto la mossa (risposta privata),
+  // mai nella vista pubblica che ricevono tutti.
+  const sbirciata = azione.tipo === 'usaSpione' ? nuovo.turno?.sbirciata ?? null : null;
+  return { stato: nuovo, vista: vistaPubblica(nuovo), finita: nuovo.fase === 'finita', azione, sbirciata };
 }

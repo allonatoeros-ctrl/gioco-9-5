@@ -85,6 +85,7 @@ const SCHEDE: Scheda[] = [
         [{ id: -23, tipo: 'cambioTetta' }, '**Cambio Tetta**: cambia una tua carta con una nuova dal mazzo.'],
         [{ id: -24, tipo: 'giocoliere' }, '**Giocoliere**: rimescola le tue carte e te ne ridà altrettante.'],
         [{ id: -25, tipo: 'tagliatette' }, '**Tagliatette**: lo tieni da parte; dimezza il punteggio e ti salva dallo sballo.'],
+        [{ id: -26, tipo: 'spione' }, '**Spione**: lo tieni da parte; ti fa sbirciare la carta prima di girarla o pescarla.'],
       ];
       for (const [c, t] of voci) {
         const li = el('li');

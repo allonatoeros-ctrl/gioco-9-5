@@ -135,7 +135,7 @@ export class ClienteFinto implements Pick<ClienteOnline, 'accedi' | 'creaStanza'
       p.versione++;
       if (r.finita) s.stato = 'finita';
       scrivi(m);
-      return { versione: p.versione, vista: r.vista };
+      return { versione: p.versione, vista: r.vista, sbirciata: r.sbirciata };
     } catch (e) {
       throw new ErroreOnline((e as Error).message);
     }

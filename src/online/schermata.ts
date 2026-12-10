@@ -15,6 +15,8 @@ import { apriGuida } from './guida';
 import { crepa, faccia, moneteNelSalvadanaio, pioggiaDiMonete, segnalinoVola } from './festa';
 import { impostaSuoni, suona, suoniAccesi } from './suoni';
 import { calcolaDaBattere, cartaParlante, consiglia, lancioMoneta, moneta, sfera, targhettaDaBattere } from './vivo';
+import { Scena, scenaCambioTetta, scenaGiocoliere, scenaRiserva, scenaSpeciale, scenaSpione } from './scene';
+import type { Sbirciata } from '../server/servizio';
 
 registraServiceWorker();
 preparaIllustrazioni();
@@ -36,6 +38,8 @@ let cliente: Cliente = clienteOnline;
 let controComputer = false;
 function usaComputer(c: ClienteComputer | null) {
   controComputer = c !== null;
+  // Il computer aspetta che finiscano le animazioni prima di fare la sua mossa.
+  if (c) c.occupato = () => annuncioInCorso || annunci.length > 0;
   cliente = c ?? clienteOnline;
   memoria.scrivi('modo', c ? 'computer' : null);
 }
@@ -98,7 +102,9 @@ let ultimoEventoVisto: string | null = null;
 /** Le carte mostrate l'ultima volta, per animare solo quelle nuove o appena girate. */
 let cartePrima: { mano: number; giocatori: string[][] } | null = null;
 let turnoPrima: number | null = null;
-const annunci: { testo: string; tono: string; sotto?: string; chi?: string; festa?: 'monete' | 'crepa' }[] = [];
+const annunci: { testo: string; tono: string; sotto?: string; chi?: string; festa?: 'monete' | 'crepa'; scena?: () => Scena }[] = [];
+/** La carta che ho visto con lo Spione: vale solo finché la partita resta a quella versione. */
+let sbirciataMia: { versione: number; vista: Sbirciata } | null = null;
 /** I 9½ già festeggiati ("mano|giocatore"), per non annunciarli due volte. */
 const noveEMezzoVisti = new Set<string>();
 let annuncioInCorso = false;
@@ -202,6 +208,7 @@ function sigla(carta: Carta): string {
     case 'stop': return 'STOP';
     case 'giocoliere': return '🤹';
     case 'tagliatette': return '✂';
+    case 'spione': return '👁';
     default: return nomeCarta(carta);
   }
 }
@@ -760,7 +767,7 @@ function disegnaTavolo(s: Situazione) {
       f.setAttribute('aria-label', 'fermo');
       riga2.append(f);
     }
-    riga2.append(segnaliniPiccoli(g));
+    riga2.append(...tagRiserva(g), segnaliniPiccoli(g));
     box.append(riga1, riga2);
     if (g.inGioco.length) box.append(mini);
     if (i === v.primoGiocatore) box.append(el('span', 'mazziere', '1°'));
@@ -795,7 +802,9 @@ function disegnaTavolo(s: Situazione) {
     const riga = el('p', 'tocca-riga');
     riga.append(el('span', 'sotto-testo', suggerimento(v, mie)));
     riflettore.append(riga);
-    if (consiglio) riflettore.append(cartaParlante(consiglio));
+    const vista = sbirciataValida(s);
+    if (vista) riflettore.append(pannelloSbirciata(vista));
+    else if (consiglio) riflettore.append(cartaParlante(consiglio));
   } else if (v.fase === 'moneta') {
     const riga = el('div', 'riga-moneta');
     riga.append(moneta('piccola in-attesa'), el('p', 'grande-testo', testoFase(v, io)));
@@ -824,7 +833,7 @@ function disegnaTavolo(s: Situazione) {
     const testa = el('div', 'riga');
     testa.append(avatar(g.nome, postoDi(io)), el('span', 'nome', `${g.nome} (tu)`), el('span', `stato ${st.classe}`, st.testo));
     if (g.stopAttivo && g.esito === 'inTurno') testa.append(el('span', 'tag stop', 'STOP'));
-    if (g.riserva.length) testa.append(el('span', 'tag riserva', `✂ ${g.riserva.length}`));
+    testa.append(...tagRiserva(g));
     testa.append(segnaliniPiccoli(g));
     const carte = el('div', 'carte-mie');
     carte.style.setProperty('--n', String(Math.max(1, g.inGioco.length)));
@@ -877,6 +886,115 @@ function misuratore(g: GiocatoreVista, accanto?: HTMLElement) {
   if (accanto) box.append(accanto);
   if (sballato) box.classList.add('sballato');
   return box;
+}
+
+/** Le carte tenute da parte, per tipo: "✂ 1", "👁 1". Si vedono anche quelle degli altri (regolamento, sez. 3). */
+function tagRiserva(g: GiocatoreVista): HTMLElement[] {
+  const tt = g.riserva.filter((c) => c.tipo === 'tagliatette').length;
+  const sp = g.riserva.filter((c) => c.tipo === 'spione').length;
+  const tag: HTMLElement[] = [];
+  if (tt) tag.push(el('span', 'tag riserva', `✂ ${tt}`));
+  if (sp) {
+    const t = el('span', 'tag riserva', `👁 ${sp}`);
+    t.title = 'Spione in riserva';
+    tag.push(t);
+  }
+  return tag;
+}
+
+/** La carta vista con lo Spione, se vale ancora (la partita non è andata avanti). */
+function sbirciataValida(s: Situazione): Sbirciata | null {
+  if (!sbirciataMia || s.partita?.versione !== sbirciataMia.versione) return null;
+  return sbirciataMia.vista;
+}
+
+function pannelloSbirciata(sb: Sbirciata) {
+  const box = el('div', 'pannello-sbirciata');
+  box.append(disegnaCarta(sb.carta, 'media'));
+  const testo = el('div', 'testo-sbirciata');
+  testo.append(
+    el('strong', undefined, '👁 Solo tu la vedi'),
+    el('span', undefined, sb.da === 'coperta'
+      ? `La tua carta coperta è: ${nomeCarta(sb.carta)}. La giri o ti fermi?`
+      : `La prossima carta del mazzo è: ${nomeCarta(sb.carta)}. La peschi o ti fermi?`),
+  );
+  box.append(testo);
+  return box;
+}
+
+/** Una carta "finta" per disegnare nelle scene una carta di cui si sa solo il nome. */
+function cartaDaNome(nome: string): Carta | null {
+  const n = nome.trim();
+  if (/^\d+(,5)?$/.test(n)) return { id: -1, tipo: 'numero', valore: Number(n.replace(',', '.')) };
+  const tipi: Record<string, Exclude<Carta['tipo'], 'numero'>> = {
+    '+1': 'piu1', '+2': 'piu2', 'Cambio Tetta': 'cambioTetta', Stop: 'stop', Giocoliere: 'giocoliere', Tagliatette: 'tagliatette', Spione: 'spione',
+  };
+  return tipi[n] ? ({ id: -1, tipo: tipi[n] } as Carta) : null;
+}
+
+/** Le scene grandi delle carte speciali, lette dal registro del motore. */
+function scenaPerEvento(e: Evento, v: VistaPartita, io: number | null): (typeof annunci)[number] | null {
+  const mio = e.giocatore !== undefined && e.giocatore === io;
+  const chi = e.giocatore === undefined ? '' : mio ? 'Tu' : v.giocatori[e.giocatore].nome;
+  switch (e.tipo) {
+    case 'cambioTetta': {
+      if (/nessun/.test(e.testo)) return { testo: '⇄ Cambio Tetta', tono: 'neutro', sotto: 'Nessuna carta da cambiare' };
+      const nome = e.testo.match(/Cambio Tetta: (.+) torna nel mazzo/)?.[1];
+      const uscente = nome ? cartaDaNome(nome) : null;
+      const sotto = uscente
+        ? `La carta ${nome} torna nel mazzo… e ne arriva una nuova!`
+        : 'Una carta coperta torna nel mazzo senza che nessuno la veda… e ne arriva una nuova!';
+      return { testo: '', tono: 'scena', scena: () => scenaCambioTetta(chi, uscente, sotto) };
+    }
+    case 'giocoliere': {
+      const tornano = Number(e.testo.match(/(\d+) carte tornano/)?.[1] ?? 0);
+      const arrivano = Number(e.testo.match(/riceve (\d+) carte/)?.[1] ?? 0);
+      const sotto = `${tornano === 1 ? '1 carta torna' : `${tornano} carte tornano`} nel mazzo, si rimescola e ${mio ? 'ricevi' : 'riceve'} ${arrivano} carte nuove coperte.`;
+      return { testo: '', tono: 'scena', scena: () => scenaGiocoliere(chi, tornano + 1, arrivano, sotto) };
+    }
+    case 'riserva': {
+      const tipo = /Spione/.test(e.testo) ? 'spione' : 'tagliatette';
+      const carta = { id: -1, tipo } as Carta;
+      const nomeT = tipo === 'spione' ? 'Spione' : 'Tagliatette';
+      const icona = tipo === 'spione' ? '👁' : '✂';
+      const titolo = mio ? `${icona} ${nomeT} messo da parte!` : `${icona} ${chi} mette da parte un ${nomeT}`;
+      const sotto = mio
+        ? tipo === 'spione'
+          ? 'Usalo quando vuoi per sbirciare la carta prima di girarla o pescarla.'
+          : 'Usalo quando vuoi: dimezza il punteggio e ti salva dallo sballo.'
+        : 'Lo tiene in riserva per usarlo quando vuole.';
+      return { testo: '', tono: 'scena', scena: () => scenaRiserva(carta, titolo, sotto) };
+    }
+    case 'obbligatorie': {
+      const quante = Number(e.testo.match(/^(\d+) pescate/)?.[1] ?? 1);
+      const carta = { id: -1, tipo: quante === 2 ? 'piu2' : 'piu1' } as Carta;
+      const sotto = mio ? `Devi pescare ${quante === 1 ? '1 carta' : `${quante} carte`} in più!` : `${chi} deve pescare ${quante === 1 ? '1 carta' : `${quante} carte`} in più`;
+      return { testo: '', tono: 'scena', scena: () => scenaSpeciale(carta, `+${quante}!`, sotto) };
+    }
+    case 'stop': {
+      const carta = { id: -1, tipo: 'stop' } as Carta;
+      if (/bloccata/.test(e.testo)) {
+        return { testo: '', tono: 'scena', scena: () => scenaSpeciale(carta, '✋ STOP!', mio ? 'Non puoi più pescare: gira solo le coperte o fermati.' : `${chi} non può più pescare`, 'rosso') };
+      }
+      return { testo: '', tono: 'scena', scena: () => scenaSpeciale(carta, '✋ Stop', 'Due Stop si annullano: nessun blocco.') };
+    }
+    case 'spione': {
+      const coperta = /coperta/.test(e.testo);
+      if (mio) {
+        // La carta vista arriva con la risposta del server: si legge quando parte la scena.
+        return {
+          testo: '', tono: 'scena', scena: () => {
+            const sb = sbirciataMia?.vista ?? null;
+            const sotto = !sb ? 'Guarda la carta qui sotto: solo tu la vedi.'
+              : sb.da === 'coperta' ? 'Solo tu la vedi: è la tua carta coperta.' : 'Solo tu la vedi: è la prossima carta del mazzo.';
+            return scenaSpione('👁 Spione!', sb?.carta ?? null, sotto);
+          },
+        };
+      }
+      return { testo: '', tono: 'scena', scena: () => scenaSpione(`👁 ${chi} usa lo Spione`, null, coperta ? 'Sbircia di nascosto la sua carta coperta' : 'Sbircia di nascosto la prima carta del mazzo') };
+    }
+  }
+  return null;
 }
 
 function testoFase(v: VistaPartita, io: number | null): string {
@@ -967,6 +1085,9 @@ function disegnaAzioni(s: Situazione, v: VistaPartita, mie: AzionePermessa[], um
           bottone('Tagliatette', 'caldo', { tipo: 'usaTagliatette' }, 'tt', '✂');
         }
         break;
+      case 'usaSpione':
+        bottone('Spione', 'caldo', { tipo: 'usaSpione' }, 'spione', '👁');
+        break;
       case 'rinunciaTagliatette':
         bottone('No, resto sballato', 'secondario', { tipo: 'rinunciaTagliatette' }, 'no-tt');
         break;
@@ -1055,6 +1176,8 @@ function raccogliAnnunci(v: VistaPartita, io: number | null) {
   ultimoEventoVisto = ultimaChiave;
   const nome = (i?: number) => (i === undefined ? '' : i === io ? 'Tu' : v.giocatori[i].nome);
   for (const e of reg.slice(da)) {
+    const sc = scenaPerEvento(e, v, io);
+    if (sc) { annunci.push(sc); continue; }
     switch (e.tipo) {
       case 'inizioMano':
         annunci.push({ testo: `Mano ${e.mano}`, tono: 'neutro', sotto: v.ultimaMano ? 'È l\'ultima mano!' : undefined });
@@ -1083,13 +1206,10 @@ function raccogliAnnunci(v: VistaPartita, io: number | null) {
       case 'rimescola':
         annunci.push({ testo: 'Si rimescola il mazzo', tono: 'neutro' });
         break;
-      case 'stop':
-        if (/bloccata/.test(e.testo)) annunci.push({ testo: '✋ STOP!', tono: 'rosso', sotto: 'Pesca bloccata' });
-        break;
     }
   }
   cercaNoveEMezzo(v, io, true);
-  if (annunci.length > 4) annunci.splice(0, annunci.length - 4);
+  if (annunci.length > 6) annunci.splice(0, annunci.length - 6);
 }
 
 /** Chi arriva a 9½ esatti con le carte girate si merita un annuncio tutto suo. */
@@ -1107,6 +1227,19 @@ function mostraAnnunci() {
   if (annuncioInCorso || annunci.length === 0) return;
   const a = annunci.shift()!;
   annuncioInCorso = true;
+  if (a.scena) {
+    // Carta speciale: scena grande nello stile della moneta.
+    const { velo, durata } = a.scena();
+    document.body.append(velo);
+    suona('carta');
+    vibra([20, 40, 20]);
+    setTimeout(() => suona('moneta'), Math.min(1600, durata / 2));
+    setTimeout(() => {
+      velo.classList.add('via');
+      setTimeout(() => { velo.remove(); annuncioInCorso = false; mostraAnnunci(); }, 350);
+    }, durata);
+    return;
+  }
   if (a.tono === 'moneta') {
     // La moneta vola, gira e cade sulla faccia uscita.
     const { velo, durata } = lancioMoneta(a.testo, a.sotto, a.chi);
@@ -1224,6 +1357,7 @@ async function invia(mossa: RichiestaMossa, chiave: string) {
   try {
     const r = await cliente.inviaMossa(codice, situazione.partita.versione, mossa);
     // Mostra subito il risultato, senza aspettare l'avviso in tempo reale.
+    if (r.sbirciata) sbirciataMia = { versione: r.versione, vista: r.sbirciata };
     if (situazione.partita && r.versione > situazione.partita.versione) {
       situazione = { ...situazione, partita: { ...situazione.partita, versione: r.versione, vista: r.vista } };
     }

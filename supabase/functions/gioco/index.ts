@@ -109,7 +109,8 @@ async function mossa(utente: string, corpo: Record<string, unknown>) {
       p_finita: risultato.finita,
     }),
   );
-  return { versione, vista: risultato.vista };
+  // sbirciata (Spione) torna solo a chi ha fatto la mossa: non è nella vista pubblica.
+  return { versione, vista: risultato.vista, sbirciata: risultato.sbirciata };
 }
 
 Deno.serve(async (req) => {
