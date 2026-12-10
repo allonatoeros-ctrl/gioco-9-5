@@ -5,7 +5,7 @@
 // Non c'è nessuna regola qui: sceglie solo tra le mosse che il motore permette.
 
 import { eNumerica } from '../engine';
-import type { AzionePermessa } from '../engine';
+import type { AzionePermessa, Carta } from '../engine';
 import type { VistaPartita } from '../server/vista';
 import type { RichiestaMossa } from './cliente';
 import { calcolaDaBattere, stimaRischio } from './vivo';
@@ -24,6 +24,8 @@ export function decidiMossa(
   io: number,
   coraggio = 0.4,
   caso: () => number = Math.random,
+  /** La carta che QUESTO computer ha visto con lo Spione (solo lui la conosce). */
+  sbirciata: { carta: Carta } | null = null,
 ): RichiestaMossa | null {
   const mie: AzionePermessa[] = v.azioniPermesse.filter((a) => a.giocatore === io);
   if (mie.length === 0) return null;
@@ -66,6 +68,17 @@ export function decidiMossa(
 
   const rischio = stimaRischio(v, io);
   const d = calcolaDaBattere(v, io);
+
+  // Spione: ha già visto la prossima carta, quindi sa cosa succede.
+  if (sbirciata) {
+    const c = sbirciata.carta;
+    if (eNumerica(c)) return p + c.valore > 9.5 ? { tipo: 'fermati' } : avanti;
+    // +1 e +2 obbligano a pescare ancora: si decide come al solito.
+    if (c.tipo !== 'piu1' && c.tipo !== 'piu2') return avanti;
+  } else if (puo('usaSpione') && rischio > 0.15 && rischio < 0.85) {
+    // Quando è in dubbio, sbircia prima di decidere.
+    return { tipo: 'usaSpione' };
+  }
   // Qualcuno ha già fatto di più: fermarsi vuol dire perdere, tanto vale rischiare.
   if (d?.stato === 'sotto') return avanti;
   // Pari: si rischia solo se non è troppo pericoloso (altrimenti si va alla moneta).
